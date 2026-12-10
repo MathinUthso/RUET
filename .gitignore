@@ -1,0 +1,12 @@
+.env
+*.env
+!.env.example
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+server.log
+*.log
+nightwatch/compile_cache.json
+nightwatch/compile_cache.tmp
+problem_set/
