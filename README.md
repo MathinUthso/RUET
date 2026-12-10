@@ -127,7 +127,7 @@ POST /decide
 | `features.py` | built-in facts (`account.*`, `txn.*`, `counterparty.*`) and the spec-driven feature engine |
 | `evaluator.py` | `all`/`any`/`not` trees, strict JSON typing, missing ⇒ false |
 | `regex_parser.py` | deterministic English → rule parser |
-| `llm_compiler.py` | Gemini and Groq clients, batched JSON calls, per-provider model fallback |
+| `llm_compiler.py` | Gemini and Groq clients, chunked parallel JSON calls, per-provider model fallback, 429 warnings |
 | `reconcile.py` | compares regex and LLM results, checks invariants, majority vote |
 | `compiler.py` | orchestration: cache → regex ∥ LLMs → reconcile → cache; degrades failed rules |
 | `compile_cache.py` | cache keyed by exact rule text (memory + JSON file), seeded from `seed_cache.json` |
@@ -153,7 +153,7 @@ POST /decide
 Each spoken rule is compiled once and cached by its exact text. A `RULES_UPDATE` starts compiling **as soon as it arrives**, even if earlier seqs are still missing, so the compile time is spent in parallel with waiting.
 
 1. **Regex parser (deterministic, instant).** It always decides the *outcome* (decision, reason, freeze, stop) and every *literal* (numbers and quoted strings, exact including case and spaces). When it understands the whole condition it also produces a full rule.
-2. **LLMs (batched, one call per ruleset).** The primary and the checker run in parallel. The prompt holds the rule grammar, the wording conventions, the full keyword table and a worked example. It contains only rule texts: **event data and memos are never sent to an LLM.**
+2. **LLMs (chunked, in parallel).** A ruleset is split into chunks of `LLM_CHUNK` rules (default 3) and every chunk is sent as its own request, all at once. One request for a whole 22-rule ruleset produced a response too long to finish inside `LLM_TIMEOUT_S`, so every rule regex could not parse was lost; with chunks, a slow or failed chunk loses only its own rules. The primary and the checker run in parallel. The prompt holds the rule grammar, the wording conventions, the full keyword table and a worked example. It contains only rule texts: **event data and memos are never sent to an LLM.**
 3. **Reconcile.**
    - Results are put in canonical form (groups flattened and sorted).
    - Invariants are checked: the numbers and quoted strings used must be exactly those in the text, and feature windows must be ones the text states.
@@ -170,7 +170,13 @@ Each spoken rule is compiled once and cached by its exact text. A `RULES_UPDATE`
 | checker | Groq API | `openai/gpt-oss-120b` → `qwen/qwen3.8-27b` | temperature 0, JSON mode, low reasoning effort |
 | tie-breaker | Google Gemini API | `gemini-3.7-flash` → `gemini-3.5-flash` | as primary |
 
-Each provider moves to its next model on 404, 429 or 5xx (this happened in practice: Gemini returned 503 "high demand" during the build). The chain is configurable with `LLM_MODELS`. The total compile budget is 5.5 s, inside the 8 s request limit. If no LLM is reachable, regex full parses still work, as do the shipped seed cache and every rule already cached.
+Each provider moves to its next model on 404, 429 or 5xx (this happened in practice: Gemini returned 503 "high demand" during the build). Every HTTP 429 is logged at WARNING with the provider and model name, so rate limits show up in the Railway logs. The chain is configurable with `LLM_MODELS`.
+
+**Free-tier keys.** Free quotas are per model (Gemini: 5 requests/minute per flash model; Groq: 8,000 tokens/minute and 1,000 requests/day per model), and each request carries the ~2,850-token prompt. A long fallback chain spreads the load over more models. In a one-shot black-box run with free keys this list raised STRICT from 2677 to 2726 of 2770:
+
+```
+LLM_MODELS=gemini:gemini-3.8-flash|gemini-3.7-flash|gemini-3.6-flash|gemini-3.5-flash|gemini-3-flash-preview|gemini-2.5-flash,groq:openai/gpt-oss-120b|qwen/qwen3.8-27b|openai/gpt-oss-20b,gemini:gemini-3.5-flash-lite|gemini-3.1-flash-lite|gemini-2.5-flash-lite|gemini-flash-lite-latest
+``` The total compile budget is 5.5 s, inside the 8 s request limit. If no LLM is reachable, regex full parses still work, as do the shipped seed cache and every rule already cached.
 
 ### Memos: Bangla, English, Banglish
 Memos are data and are matched literally; there is no translation or transliteration. `contains_any` compares Unicode-NFC-normalised, lower-cased text, so composed and decomposed Bangla letters (য়, ড়, ঢ়) match. `eq`/`in` stay exact. An absent or `null` memo is missing; `""` is present.
@@ -181,10 +187,13 @@ Memos are data and are matched literally; there is no translation or translitera
 
 ```
 cd nightwatch
-.venv/Scripts/python -m pytest -q -p anyio tests        # 918 tests, offline, ~6 s
+.venv/Scripts/python -m pytest -q -p anyio tests        # offline, ~7 s (test_night0.py needs ../problem_set/)
 RUN_LIVE=1 .venv/Scripts/python -m pytest -q -p anyio tests/test_live_llm.py   # real LLMs
 .venv/Scripts/python tests/replay.py --url https://ruet.mathin.dev ../problem_set/Night_Watch_Night_0.json
+.venv/Scripts/python tests/nightwatch_blackbox.py https://ruet.mathin.dev --serial    # black-box suite
 ```
+
+`tests/nightwatch_blackbox.py` is a black-box edge-case suite (65 scenarios, 2770 STRICT checks) that runs against any deployed URL, with fresh session ids on each run. `--only facts` runs a subset, `--list` lists scenarios, `--print-gold` prints the expected compiled rule for every rule text. On Windows set `PYTHONUTF8=1` first. `[core]` scenarios test the engine; `[compiler]` scenarios also depend on the LLMs answering. With correct LLM answers all 2770 STRICT checks pass. It sends many LLM requests, so do not run it against production right before an evaluation on free-tier keys.
 
 | file | what it pins down |
 |---|---|
@@ -195,7 +204,7 @@ RUN_LIVE=1 .venv/Scripts/python -m pytest -q -p anyio tests/test_live_llm.py   #
 | `test_features.py` | hand-computed reference values for all 49 features and 8 built-ins, window edges, midnight dates |
 | `test_evaluator.py` | strict typing (`true` ≠ `1`), missing under `neq`/`not_in`/`not`, Bangla NFC/NFD |
 | `test_bangla.py` | Bangla / English / Banglish / code-mixed memos: every operator, NFC/NFD nukta letters (য় ড় ঢ়), zero-width joiners, Bangla vs ASCII digits, emoji, whitespace, no transliteration, raw UTF-8 responses, escaped vs raw duplicates, lone surrogates, BOM, Bangla ids and home geo, memos never reaching the LLM |
-| `test_regex_parser.py`, `test_reconcile.py`, `test_compiler.py` | exact parses, safe partial parses, early stop, in-flight dedupe across nights, memos never reach an LLM, degrade vs `STRICT_422` |
+| `test_regex_parser.py`, `test_reconcile.py`, `test_compiler.py` | exact parses, safe partial parses, early stop, chunked parallel LLM calls, in-flight dedupe across nights, memos never reach an LLM, degrade vs `STRICT_422` |
 | `test_live_llm.py` | hard rules through the real providers (`RUN_LIVE=1` only) |
 
 The tests drive the app in-process through `httpx.ASGITransport`, with API keys removed and rules pre-seeded in the cache, so they never call an LLM.
@@ -242,6 +251,7 @@ cp .env.example .env            # fill in GEMINI_API_KEY and GROQ_API_KEY (never
 | `LLM_MODELS` | see §3 | provider/model chain |
 | `GEMINI_THINKING_LEVEL` | `low` | Gemini thinking level |
 | `COMPILE_BUDGET_S` / `LLM_TIMEOUT_S` | `5.5` / `4.5` | compile time limits |
+| `LLM_CHUNK` | `3` | rules per LLM request (chunks run in parallel) |
 | `STRICT_422` | `0` | `1` = answer 422 when a rule cannot be compiled |
 | `CACHE_PATH` | `compile_cache.json` | on-disk compile cache |
 | `LOG_LEVEL` | `INFO` | logging |
