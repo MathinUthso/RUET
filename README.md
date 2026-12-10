@@ -63,7 +63,7 @@ Unknown extra fields are ignored. `memo` is optional and may be Bangla, English 
 
 | status | code | when |
 |---|---|---|
-| 400 | `MALFORMED_JSON` | not JSON, not an object, `NaN`/`Infinity` |
+| 400 | `MALFORMED_JSON` | not JSON, not UTF-8, not an object, `NaN`/`Infinity`, a lone surrogate escape (a leading BOM is allowed) |
 | 400 | `MISSING_FIELD` | a required field is absent or `null` (checked before types) |
 | 400 | `INVALID_FIELD` | wrong type, bad enum, non-positive `amount`/`seq`, bad timestamp, `received_at < ts` |
 | 400 | `UNKNOWN_TYPE` | `type` is not one of the 15 |
@@ -181,7 +181,7 @@ Memos are data and are matched literally; there is no translation or translitera
 
 ```
 cd nightwatch
-.venv/Scripts/python -m pytest -q -p anyio tests        # 801 tests, offline, ~6 s
+.venv/Scripts/python -m pytest -q -p anyio tests        # 918 tests, offline, ~6 s
 RUN_LIVE=1 .venv/Scripts/python -m pytest -q -p anyio tests/test_live_llm.py   # real LLMs
 .venv/Scripts/python tests/replay.py --url https://ruet.mathin.dev ../problem_set/Night_Watch_Night_0.json
 ```
@@ -194,6 +194,7 @@ RUN_LIVE=1 .venv/Scripts/python -m pytest -q -p anyio tests/test_live_llm.py   #
 | `test_ledger.py` | funds, combine rule, priority/id order, `stop`, hold capacity buckets, freeze, every verdict case, `INTERNAL` transfers |
 | `test_features.py` | hand-computed reference values for all 49 features and 8 built-ins, window edges, midnight dates |
 | `test_evaluator.py` | strict typing (`true` ≠ `1`), missing under `neq`/`not_in`/`not`, Bangla NFC/NFD |
+| `test_bangla.py` | Bangla / English / Banglish / code-mixed memos: every operator, NFC/NFD nukta letters (য় ড় ঢ়), zero-width joiners, Bangla vs ASCII digits, emoji, whitespace, no transliteration, raw UTF-8 responses, escaped vs raw duplicates, lone surrogates, BOM, Bangla ids and home geo, memos never reaching the LLM |
 | `test_regex_parser.py`, `test_reconcile.py`, `test_compiler.py` | exact parses, safe partial parses, early stop, in-flight dedupe across nights, memos never reach an LLM, degrade vs `STRICT_422` |
 | `test_live_llm.py` | hard rules through the real providers (`RUN_LIVE=1` only) |
 
@@ -208,7 +209,7 @@ The service was built inside the 4-hour window with **Claude Code** (Anthropic's
 - **Reading the spec.** The assistant read both PDFs and Night 0, explained the rule language, and wrote a build plan. The plan included a checklist of 48 pitfalls (bool vs int, inclusive windows, "latest" with no fallback, capacity per Dhaka hour, freeze only on a final DECLINE…). Each pitfall later became a test.
 - **Architecture discussion.** The team chose regex + LLM with comparison and caching, free Gemini and Groq models, Railway, and literal handling of Bangla memos. The assistant turned these choices into the module layout above.
 - **Implementation.** It wrote the modules step by step, starting with the Night 0 replay passing exactly and then adding the compiler.
-- **Test-first checking.** It wrote about 800 tests, including feature values computed by hand on a fixed timeline. The tests caught real bugs:
+- **Test-first checking.** It wrote about 900 tests, including feature values computed by hand on a fixed timeline. The tests caught real bugs:
   - quoted rule literals losing their exact spacing;
   - `reason_codes` taken from every matched rule instead of only the winning ones (fixed after the organisers' clarification);
   - a compile waiting on an overloaded LLM when the answer was already settled.
