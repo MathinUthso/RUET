@@ -48,7 +48,7 @@ async def lifespan(app):
     task.cancel()
 
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(title="United Cozzy Bank", lifespan=lifespan)
 
 
 def reply(status: int, body: dict) -> Response:
