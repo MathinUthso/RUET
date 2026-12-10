@@ -202,3 +202,55 @@ async def test_finalize_unit():
     assert degraded == ["R-1", "R-2"]
     assert out["rules"][0]["when"] == {"all": []} and out["rules"][0]["stop"] is True
     assert out["rules"][1]["when"] == {"any": []}
+
+
+# ---------------------------------------------------------------- early stop
+FULL_TEXT = ("If the amount is more than 20000 Taka, hold it as a social engineering scam and keep "
+             "checking the rest.")
+FULL_ANSWER = {"when": {"fact": "event.amount", "op": "gt", "value": 20000},
+               "then": {"decision": "HOLD", "reason": "SOCIAL_ENGINEERING_SCAM", "freeze": False},
+               "stop": False}
+
+
+async def _timed(texts):
+    loop = asyncio.get_running_loop()
+    t0 = loop.time()
+    out = await compiler.compile_texts(texts)
+    return out, loop.time() - t0
+
+
+async def test_early_stop_when_regex_full_and_fast_llm_agree(monkeypatch):
+    text = FULL_TEXT
+    slow = FakeProvider("slow", lambda t: FULL_ANSWER, delay=3.0)
+    fast = FakeProvider("fast", lambda t: FULL_ANSWER)
+    use(monkeypatch, slow, fast)
+    out, took = await _timed([text])
+    assert took < 0.5 and out[text][2] == "high" and out[text][0]["when"] == FULL_ANSWER["when"]
+
+
+async def test_no_early_stop_when_fast_llm_disagrees_with_regex(monkeypatch):
+    text = FULL_TEXT
+    other = dict(FULL_ANSWER, when={"fact": "event.amount", "op": "gte", "value": 20000})
+    slow = FakeProvider("slow", lambda t: FULL_ANSWER, delay=0.4)
+    fast = FakeProvider("fast", lambda t: other)
+    use(monkeypatch, slow, fast)
+    out, took = await _timed([text])
+    assert took >= 0.4 and out[text][0]["when"] == FULL_ANSWER["when"]
+
+
+async def test_no_early_stop_for_partial_text_needs_both(monkeypatch):
+    text, tag = partial_text()
+    slow = FakeProvider("slow", lambda t: answer(tag_of(t)), delay=0.4)
+    fast = FakeProvider("fast", lambda t: answer(tag_of(t)))
+    use(monkeypatch, slow, fast)
+    out, took = await _timed([text])
+    assert took >= 0.4 and out[text][2] == "high"
+
+
+async def test_early_stop_waits_until_every_text_settled(monkeypatch):
+    full = FULL_TEXT
+    part, tag = partial_text()
+    fn = lambda t: FULL_ANSWER if t == full else answer(tag_of(t))  # noqa: E731
+    use(monkeypatch, FakeProvider("slow", fn, delay=0.4), FakeProvider("fast", fn))
+    out, took = await _timed([full, part])
+    assert took >= 0.4 and out[full][2] == out[part][2] == "high"

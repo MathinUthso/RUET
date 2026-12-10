@@ -152,14 +152,34 @@ async def compile_texts(texts: list[str]) -> dict[str, tuple]:
     def remaining() -> float:
         return budget() - (time.monotonic() - start)
 
-    # round 1: primary + checker in parallel
+    def all_settled() -> bool:
+        """Every text already has a high-confidence verdict from what we have so far."""
+        for t in texts:
+            v = reconcile(rx[t], cands[t], final=False)
+            if v.rule is None or v.need_more or v.confidence != "high":
+                return False
+        return True
+
+    # round 1: primary + checker in parallel; stop early once every text is settled with high
+    # confidence (e.g. regex full parse + one agreeing LLM), so a slow/overloaded provider
+    # does not eat the 8 s budget.
     first = provs[:2]
     if first:
-        outs = await asyncio.gather(*(_call(p, items, min(llm_timeout(), remaining()))
-                                      for p in first))
-        for p, out in zip(first, outs):
-            for k, t in items:
-                cands[t].append((p.name, out.get(k)))
+        tasks = {asyncio.ensure_future(_call(p, items, min(llm_timeout(), remaining()))): p
+                 for p in first}
+        waiting = set(tasks)
+        while waiting:
+            done, waiting = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                out = task.result()
+                for k, t in items:
+                    cands[t].append((tasks[task].name, out.get(k)))
+            if waiting and all_settled():
+                for task in waiting:
+                    task.cancel()
+                log.info("early stop: settled without %s",
+                         ", ".join(tasks[t].name for t in waiting))
+                break
     more = provs[2:]
     pending = []
     for t in texts:
