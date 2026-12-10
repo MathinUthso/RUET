@@ -99,11 +99,24 @@ async def test_slow_provider_is_cut_by_budget(monkeypatch):
 
 
 async def test_batched_one_call_per_ruleset(monkeypatch):
+    monkeypatch.setenv("LLM_CHUNK", "100")
     texts = [partial_text()[0] for _ in range(4)]
     a, b = use(monkeypatch, FakeProvider("a", lambda t: answer(tag_of(t))),
                FakeProvider("b", lambda t: answer(tag_of(t))))
     out = await compiler.compile_texts(texts)
     assert len(out) == 4 and len(a.calls) == 1 and len(a.calls[0]) == 4
+
+
+async def test_large_ruleset_split_into_parallel_chunks(monkeypatch):
+    monkeypatch.setenv("LLM_CHUNK", "3")
+    texts = [partial_text()[0] for _ in range(7)]
+    a, b = use(monkeypatch, FakeProvider("a", lambda t: answer(tag_of(t)), delay=0.2),
+               FakeProvider("b", lambda t: answer(tag_of(t)), delay=0.2))
+    out, took = await _timed(texts)
+    assert sorted(len(c) for c in a.calls) == [1, 3, 3]
+    assert sorted(len(c) for c in b.calls) == [1, 3, 3]
+    assert len(out) == 7 and all(out[t][0] == answer(tag_of(t)) for t in texts)
+    assert took < 0.5                           # chunks ran in parallel, not 3 x 0.2 s
 
 
 # ---------------------------------------------------------------- through the service

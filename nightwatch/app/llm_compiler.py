@@ -98,6 +98,8 @@ class Provider:
                 return await self._gemini_one(client, items, left, model)
             except LLMError as e:
                 last = e
+                if e.status == 429:
+                    log.warning("%s rate limited (HTTP 429) on model %s", self.name, model)
                 if e.status not in (404, 429, 500, 503):
                     raise
         raise last or LLMError("gemini: no time left")
@@ -142,6 +144,8 @@ class Provider:
                 return await self._groq_one(client, items, left, model)
             except LLMError as e:
                 last = e
+                if e.status == 429:
+                    log.warning("%s rate limited (HTTP 429) on model %s", self.name, model)
                 if e.status not in (404, 429, 500, 502, 503):
                     raise
         raise last or LLMError("groq: no time left")

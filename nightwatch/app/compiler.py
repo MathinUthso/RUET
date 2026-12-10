@@ -131,16 +131,37 @@ def finalize(compiled: dict, previous: dict | None) -> tuple[dict, list[str]]:
     return dict(compiled, rules=rules), degraded
 
 
-async def _call(provider, items, timeout) -> dict:
-    t0 = time.monotonic()
+def llm_chunk() -> int:
     try:
-        out = await asyncio.wait_for(provider.compile(client(), items, timeout), timeout)
-        log.info("%s compiled %d/%d rules in %.2fs", provider.name, len(out), len(items),
-                 time.monotonic() - t0)
-        return out
-    except Exception as e:
-        log.warning("%s failed after %.2fs: %r", provider.name, time.monotonic() - t0, e)
-        return {}
+        return max(1, int(os.environ.get("LLM_CHUNK", "3")))
+    except ValueError:
+        return 3
+
+
+async def _call(provider, items, timeout) -> dict:
+    """Compile items with one provider, LLM_CHUNK rules per request, all chunks in parallel.
+
+    One request for a whole large ruleset produces a response too long to finish within the
+    timeout. Each chunk has its own timeout and error handling, so a failed chunk loses only
+    its own rules."""
+    t0 = time.monotonic()
+    n = llm_chunk()
+    chunks = [items[i:i + n] for i in range(0, len(items), n)]
+
+    async def one(chunk) -> dict:
+        try:
+            return await asyncio.wait_for(provider.compile(client(), chunk, timeout), timeout)
+        except Exception as e:
+            log.warning("%s failed on %d rules after %.2fs: %r", provider.name, len(chunk),
+                        time.monotonic() - t0, e)
+            return {}
+
+    out: dict = {}
+    for part in await asyncio.gather(*(one(c) for c in chunks)):
+        out.update(part)
+    log.info("%s compiled %d/%d rules in %.2fs (%d chunks)", provider.name, len(out), len(items),
+             time.monotonic() - t0, len(chunks))
+    return out
 
 
 async def compile_texts(texts: list[str]) -> dict[str, tuple]:

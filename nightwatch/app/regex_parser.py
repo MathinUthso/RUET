@@ -202,7 +202,7 @@ def _fact_for(seg: str, W, inc: bool):
         if W == 60:
             return "f.out_cnt_60m", None
         return f"f.out_count_{W}m", None
-    if re.search(r"\bpercent\b|%", s) and re.search(r"\bmonthly\b", s):
+    if re.search(r"\bpercent(?:age)?\b|%", s) and re.search(r"\bmonthly\b", s):
         return "txn.amount_pct_of_monthly_avg", None
     if re.search(r"\bbalance\b", s):
         return "account.balance", None
