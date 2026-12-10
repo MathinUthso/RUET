@@ -50,4 +50,4 @@ cp .env.example .env      # add GEMINI_API_KEY / GROQ_API_KEY
 The `Dockerfile` and `railway.json` are at the repository root. Run exactly **one replica with one worker**, because all state lives in memory. Set `GEMINI_API_KEY` and `GROQ_API_KEY` under Variables.
 
 ## Known assumption
-When several non-stop rules match, the final decision is the most severe one (DECLINE > HOLD > APPROVE). The reason codes are those of the matched rules, in evaluation order. Setting `COMBINE_POLICY=first` makes the first matching rule decide instead.
+When several rules match, the final decision is the strictest one (DECLINE > HOLD > APPROVE). `reason_codes` lists, in evaluation order and without duplicates, the reasons of only those matched rules whose decision is the winning one. `matched_rules` still lists every matched rule.
