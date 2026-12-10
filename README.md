@@ -1,4 +1,20 @@
-# Night Watch: real-time fraud rule engine
+<div align="center">
+
+# 🌙 Night Watch
+
+### Real-time fraud rule engine
+
+[![Live](https://img.shields.io/badge/live-ruet.mathin.dev-2ea44f?style=for-the-badge)](https://ruet.mathin.dev)
+[![Health](https://img.shields.io/badge/health-%2Fhealth-blue?style=for-the-badge)](https://ruet.mathin.dev/health)
+[![API Docs](https://img.shields.io/badge/API_docs-Swagger-85EA2D?style=for-the-badge&logo=swagger&logoColor=black)](https://ruet.mathin.dev/docs)
+
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?logo=fastapi&logoColor=white)
+![Railway](https://img.shields.io/badge/deploy-Railway-0B0D0E?logo=railway&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-python%3A3.12--slim-2496ED?logo=docker&logoColor=white)
+![LLMs](https://img.shields.io/badge/LLMs-Gemini_%7C_Groq-8E75B2)
+
+</div>
 
 Submission for **BYTE CITY AI Hackathon, RUET CSE Fest 2K27, Mission 01 "Night Watch"**.
 
@@ -101,6 +117,30 @@ To try it in a browser, open https://ruet.mathin.dev/docs, choose `POST /decide`
 
 ## 2. Architecture
 
+```mermaid
+flowchart LR
+    C([Client]) -->|POST /decide| V[Validation]
+    V -->|bad input| E400[[400 error code]]
+    V --> R[Session router]
+    R --> S[Sequencer<br/>seq order, replay,<br/>gap timer]
+    S -->|dup / stale| E409[[409 / stored replay]]
+    S --> P[Pipeline]
+    P --> F[Features &amp; facts]
+    F --> EV[Rule evaluator]
+    EV --> L[(Ledger<br/>balances, holds,<br/>freezes)]
+    L --> D([Decision JSON])
+
+    RU[RULES_UPDATE /<br/>SESSION_START] -.->|compile on arrival| CC{Compile cache}
+    CC -->|miss| RX[Regex parser]
+    CC -->|miss| LLM[LLMs in parallel chunks<br/>Gemini · Groq]
+    RX --> REC[Reconcile]
+    LLM --> REC
+    REC --> CC
+    CC -.->|compiled rules| EV
+```
+
+Request path in detail:
+
 ```
 POST /decide
   │ parse raw body + validate ──────────────► 400 (no state change, no seq turn)
@@ -170,13 +210,13 @@ Each spoken rule is compiled once and cached by its exact text. A `RULES_UPDATE`
 | checker | Groq API | `openai/gpt-oss-120b` → `qwen/qwen3.8-27b` | temperature 0, JSON mode, low reasoning effort |
 | tie-breaker | Google Gemini API | `gemini-3.7-flash` → `gemini-3.5-flash` | as primary |
 
-Each provider moves to its next model on 404, 429 or 5xx (this happened in practice: Gemini returned 503 "high demand" during the build). Every HTTP 429 is logged at WARNING with the provider and model name, so rate limits show up in the Railway logs. The chain is configurable with `LLM_MODELS`.
+Each provider moves to its next model on 404, 429 or 5xx (this happened in practice: Gemini returned 503 "high demand" during the build). Every HTTP 429 is logged at WARNING with the provider and model name, so rate limits show up in the Railway logs. The chain is configurable with `LLM_MODELS`. The total compile budget is 5.5 s, inside the 8 s request limit. If no LLM is reachable, regex full parses still work, as do the shipped seed cache and every rule already cached.
 
 **Free-tier keys.** Free quotas are per model (Gemini: 5 requests/minute per flash model; Groq: 8,000 tokens/minute and 1,000 requests/day per model), and each request carries the ~2,850-token prompt. A long fallback chain spreads the load over more models. In a one-shot black-box run with free keys this list raised STRICT from 2677 to 2726 of 2770:
 
 ```
 LLM_MODELS=gemini:gemini-3.8-flash|gemini-3.7-flash|gemini-3.6-flash|gemini-3.5-flash|gemini-3-flash-preview|gemini-2.5-flash,groq:openai/gpt-oss-120b|qwen/qwen3.8-27b|openai/gpt-oss-20b,gemini:gemini-3.5-flash-lite|gemini-3.1-flash-lite|gemini-2.5-flash-lite|gemini-flash-lite-latest
-``` The total compile budget is 5.5 s, inside the 8 s request limit. If no LLM is reachable, regex full parses still work, as do the shipped seed cache and every rule already cached.
+```
 
 ### Memos: Bangla, English, Banglish
 Memos are data and are matched literally; there is no translation or transliteration. `contains_any` compares Unicode-NFC-normalised, lower-cased text, so composed and decomposed Bangla letters (য়, ড়, ঢ়) match. `eq`/`in` stay exact. An absent or `null` memo is missing; `""` is present.
