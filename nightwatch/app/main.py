@@ -77,8 +77,11 @@ async def health():
 async def decide(request: Request):
     raw = await request.body()
     try:
-        ev = json.loads(raw.decode("utf-8"), parse_constant=_reject_constant)
-    except (ValueError, UnicodeDecodeError):
+        # utf-8-sig: a leading BOM is ignored (RFC 8259 allows it)
+        ev = json.loads(raw.decode("utf-8-sig"), parse_constant=_reject_constant)
+        # escaped lone surrogates ("\ud800") parse in Python but are not valid Unicode text
+        json.dumps(ev, ensure_ascii=False).encode("utf-8")
+    except (ValueError, UnicodeError):
         return reply(400, {"error": "MALFORMED_JSON"})
     try:
         validate(ev)
