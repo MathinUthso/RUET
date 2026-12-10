@@ -57,39 +57,38 @@ def two_rules():
             ("R-2", 2, amt_rule("gte", 1, "DECLINE", "ACCOUNT_TAKEOVER"))]
 
 
-@pytest.mark.parametrize("dpol,rpol,decision,reasons", [
-    (None, None, "DECLINE", ["MULE_ACTIVITY", "ACCOUNT_TAKEOVER"]),
-    ("severity", "deciding", "DECLINE", ["ACCOUNT_TAKEOVER"]),
-    ("first", "deciding", "HOLD", ["MULE_ACTIVITY"]),
-    ("last", "all", "DECLINE", ["MULE_ACTIVITY", "ACCOUNT_TAKEOVER"]),
+def R(rid, pr, decision, reason):
+    return (rid, pr, amt_rule("gte", 1, decision, reason))
+
+
+@pytest.mark.parametrize("rules,decision,reasons", [
+    # strictest decision wins; reasons only from rules with the winning decision
+    ([R("R-1", 1, "HOLD", "MULE_ACTIVITY"), R("R-2", 2, "DECLINE", "ACCOUNT_TAKEOVER")],
+     "DECLINE", ["ACCOUNT_TAKEOVER"]),
+    ([R("R-1", 1, "DECLINE", "CARD_TESTING"), R("R-2", 2, "HOLD", "MULE_ACTIVITY"),
+      R("R-3", 3, "DECLINE", "ACCOUNT_TAKEOVER")], "DECLINE", ["CARD_TESTING", "ACCOUNT_TAKEOVER"]),
+    ([R("R-1", 1, "APPROVE", "NONE"), R("R-2", 2, "HOLD", "MULE_ACTIVITY"),
+      R("R-3", 3, "HOLD", "MULE_ACTIVITY")], "HOLD", ["MULE_ACTIVITY"]),
+    ([R("R-1", 1, "HOLD", "SOCIAL_ENGINEERING_SCAM"), R("R-2", 2, "APPROVE", "NONE"),
+      R("R-3", 3, "HOLD", "MULE_ACTIVITY")], "HOLD", ["SOCIAL_ENGINEERING_SCAM", "MULE_ACTIVITY"]),
+    ([R("R-1", 1, "APPROVE", "NONE"), R("R-2", 2, "APPROVE", "NONE")], "APPROVE", ["NONE"]),
+    ([R("R-1", 1, "APPROVE", "NONE")], "APPROVE", ["NONE"]),
 ])
-async def test_combine_policies(client, monkeypatch, dpol, rpol, decision, reasons):
-    if dpol:
-        monkeypatch.setenv("DECISION_POLICY", dpol)
-    if rpol:
-        monkeypatch.setenv("REASON_POLICY", rpol)
-    n = NightClient(client, rules=two_rules())
-    await n.start()
-    b = (await n.post(n.transfer(1, 10)))[1]
-    assert (b["decision"], b["reason_codes"], b["matched_rules"]) == (decision, reasons,
-                                                                       ["R-1", "R-2"])
-
-
-async def test_reason_dedup_and_none_dropped(client):
-    rules = [("R-1", 1, amt_rule("gte", 1, "APPROVE", "NONE")),
-             ("R-2", 2, amt_rule("gte", 1, "HOLD", "MULE_ACTIVITY")),
-             ("R-3", 3, amt_rule("gte", 1, "HOLD", "MULE_ACTIVITY"))]
+async def test_combine_strictest_and_winning_reasons(client, rules, decision, reasons):
     n = NightClient(client, rules=rules)
     await n.start()
     b = (await n.post(n.transfer(1, 10)))[1]
-    assert b["reason_codes"] == ["MULE_ACTIVITY"] and b["matched_rules"] == ["R-1", "R-2", "R-3"]
+    assert (b["decision"], b["reason_codes"]) == (decision, reasons)
+    assert b["matched_rules"] == [r[0] for r in rules]          # every matched rule is listed
 
 
-async def test_only_none_reason_kept(client):
-    n = NightClient(client, rules=[("R-1", 1, amt_rule("gte", 1, "APPROVE", "NONE"))])
+async def test_capacity_exceeded_replaces_winning_reasons(client):
+    rules = [R("R-1", 1, "HOLD", "MULE_ACTIVITY"), R("R-2", 2, "APPROVE", "NONE")]
+    n = NightClient(client, rules=rules, cap=0)
     await n.start()
     b = (await n.post(n.transfer(1, 10)))[1]
-    assert b["reason_codes"] == ["NONE"] and b["matched_rules"] == ["R-1"]
+    assert (b["decision"], b["reason_codes"], b["matched_rules"]) == \
+        ("APPROVE", ["HOLD_CAPACITY_EXCEEDED"], ["R-1", "R-2"])
 
 
 async def test_priority_then_codepoint_id_order_and_stop(client):
@@ -191,10 +190,18 @@ async def test_freeze_only_with_final_decline_from_freezing_rule(client):
     assert (await n.post(n.transfer(5, 1, account="A-2", cust=CUST2)))[1]["decision"] == "APPROVE"
 
 
-async def test_no_freeze_when_severity_picks_non_freezing_or_decline_absent(client, monkeypatch):
-    monkeypatch.setenv("DECISION_POLICY", "first")
+async def test_decline_beats_earlier_hold_and_freezes(client):
     rules = [("R-1", 1, amt_rule("gte", 1, "HOLD", "MULE_ACTIVITY")),
              ("R-2", 2, amt_rule("gte", 1, "DECLINE", "ACCOUNT_TAKEOVER", freeze=True))]
+    n = NightClient(client, rules=rules)
+    await n.start()
+    b = (await n.post(n.transfer(1, 1)))[1]
+    assert b["decision"] == "DECLINE" and b["reason_codes"] == ["ACCOUNT_TAKEOVER"]
+    assert b["actions"] == [{"type": "FREEZE", "account_id": "A-1"}] and acct(n).frozen
+
+
+async def test_hold_rule_freeze_flag_never_freezes(client):
+    rules = [("R-1", 1, amt_rule("gte", 1, "HOLD", "MULE_ACTIVITY", freeze=True))]
     n = NightClient(client, rules=rules)
     await n.start()
     b = (await n.post(n.transfer(1, 1)))[1]

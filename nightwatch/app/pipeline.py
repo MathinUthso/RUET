@@ -1,7 +1,6 @@
 """Problem Statement §10: money mechanics and the decision pipeline (steps 1–7)."""
 from __future__ import annotations
 
-import os
 
 from .evaluator import eval_cond, cond_facts
 from .features import FactContext
@@ -18,27 +17,17 @@ def ack() -> dict:
 
 
 def combine(matched: list[dict], default: dict) -> tuple[str, list[str]]:
-    """Final decision + reason codes from the matched rules (see plan §11)."""
+    """Final decision + reason codes from the matched rules (organiser clarification).
+
+    The strictest decision wins (DECLINE > HOLD > APPROVE). reason_codes come only from the
+    matched rules whose decision is that winning decision, in evaluation order, de-duplicated.
+    """
     if not matched:
         return default.get("decision", "APPROVE"), [default.get("reason", "NONE")]
-    policy = os.environ.get("DECISION_POLICY", os.environ.get("COMBINE_POLICY", "severity"))
-    if policy == "first":
-        decider = matched[0]
-    elif policy == "last":
-        decider = matched[-1]
-    else:  # severity: most severe; ties -> first in evaluation order
-        decider = max(matched, key=lambda r: SEVERITY.get(r["then"]["decision"], 0))
-    decision = decider["then"]["decision"]
-    rpol = os.environ.get("REASON_POLICY", "all_dedup")
-    if rpol == "deciding":
-        reasons = [decider["then"].get("reason", "NONE")]
-    else:
-        reasons = [r["then"].get("reason", "NONE") for r in matched]
-        if rpol == "all_dedup":
-            reasons = list(dict.fromkeys(reasons))
-            if len(reasons) > 1:
-                reasons = [x for x in reasons if x != "NONE"]
-    return decision, reasons or ["NONE"]
+    decision = max((r["then"]["decision"] for r in matched), key=lambda d: SEVERITY.get(d, 0))
+    reasons = [r["then"].get("reason", "NONE") for r in matched
+               if r["then"]["decision"] == decision]
+    return decision, list(dict.fromkeys(reasons)) or ["NONE"]
 
 
 def _fmt(v) -> str:
