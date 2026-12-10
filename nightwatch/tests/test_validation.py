@@ -1,5 +1,4 @@
 """400 error codes (Problem Statement §7, §8.4): every event type, presence before types."""
-import copy
 import json
 
 import pytest

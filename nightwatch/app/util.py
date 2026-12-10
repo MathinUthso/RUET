@@ -92,5 +92,3 @@ def json_kind(v) -> str:
     return "other"
 
 
-def typed_eq(a, b) -> bool:
-    return json_kind(a) == json_kind(b) and a == b

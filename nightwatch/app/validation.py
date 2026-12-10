@@ -213,7 +213,7 @@ def _sub_types(ev: dict, t: str) -> None:
 
 
 def validate_accounts(ev: dict, accounts: dict) -> None:
-    if ev["type"] in MONEY_TYPES or ev["type"] in ("TRANSFER",):
+    if ev["type"] in MONEY_TYPES:
         if ev["account_id"] not in accounts:
             raise Invalid("UNKNOWN_ACCOUNT")
     if ev["type"] == "TRANSFER" and ev.get("rail") == "INTERNAL":

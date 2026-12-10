@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .keywords import FEATURES
 
 REASON_PHRASES = [
     (r"account takeover", "ACCOUNT_TAKEOVER"),
@@ -367,5 +366,3 @@ def _finish(res: ParseResult, when) -> ParseResult:
     return res
 
 
-def known_feature(name: str) -> bool:
-    return name in FEATURES

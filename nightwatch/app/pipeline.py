@@ -8,7 +8,6 @@ from .keywords import MONEY_IN_TYPES, MONEY_OUT_TYPES, is_reported_fact
 from .state import Night, Hold
 from .util import MISSING
 
-ACK = {"decision": "ACK", "reason_codes": ["NONE"], "matched_rules": [], "actions": []}
 SEVERITY = {"APPROVE": 0, "HOLD": 1, "DECLINE": 2}
 
 

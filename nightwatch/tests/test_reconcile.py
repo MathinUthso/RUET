@@ -1,7 +1,6 @@
 """Regex-vs-LLM reconciliation: outcome override, literals, windows, majority, last resort."""
 import copy
 
-import pytest
 
 from app.reconcile import canon, ckey, fix_literals, invariants_ok, reconcile, remap_windows
 from app.regex_parser import parse
