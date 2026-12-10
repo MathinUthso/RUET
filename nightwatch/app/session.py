@@ -127,11 +127,8 @@ class Session:
         except Exception:
             log.exception("ruleset compile crashed")
             compiled = {"version": rs.get("version"), "default": rs.get("default"),
-                        "rules": [{"id": r.get("id"), "priority": r.get("priority", 0),
-                                   "enabled": bool(r.get("enabled", True)), "failed": True,
-                                   "when": compiler.NEVER, "then": {"decision": "APPROVE",
-                                   "reason": "NONE", "freeze": False}, "stop": False}
-                                  for r in rs.get("rules", [])]}
+                        "rules": [compiler.placeholder_rule(r, failed=bool(r.get("enabled", True)))
+                                  for r in sorted(rs.get("rules", []), key=compiler._sort_key)]}
         final, degraded = compiler.finalize(compiled, previous)
         if degraded:
             log.error("session %s ruleset %s degraded rules %s", night.session_id,

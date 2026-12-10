@@ -20,6 +20,14 @@ from .reconcile import reconcile
 log = logging.getLogger("nightwatch.compiler")
 
 NEVER = {"any": []}
+NO_OUTCOME = {"decision": "APPROVE", "reason": "NONE", "freeze": False}
+
+
+def placeholder_rule(r: dict, failed: bool) -> dict:
+    """A rule with no compiled condition: it never matches. finalize() may replace it."""
+    return {"id": r.get("id"), "priority": r.get("priority", 0),
+            "enabled": bool(r.get("enabled", True)), "failed": failed,
+            "when": NEVER, "then": dict(NO_OUTCOME), "stop": False}
 
 
 def budget() -> float:
@@ -32,10 +40,6 @@ def llm_timeout() -> float:
 
 def strict_422() -> bool:
     return os.environ.get("STRICT_422", "0") == "1"
-
-
-class CompileError(Exception):
-    pass
 
 
 _client: httpx.AsyncClient | None = None
@@ -102,13 +106,12 @@ async def _compile_ruleset(rs: dict) -> dict:
     for r in rules:
         enabled = bool(r.get("enabled", True))
         c = CACHE.get(r["text"]) if enabled and isinstance(r.get("text"), str) else None
-        failed = enabled and c is None
-        out_rules.append({"id": r["id"], "priority": r.get("priority", 0), "enabled": enabled,
-                          "failed": failed,
-                          "when": c["when"] if c else NEVER,
-                          "then": c["then"] if c else {"decision": "APPROVE", "reason": "NONE",
-                                                       "freeze": False},
-                          "stop": c["stop"] if c else False})
+        if c is None:
+            out_rules.append(placeholder_rule(r, failed=enabled))
+        else:
+            out_rules.append({"id": r["id"], "priority": r.get("priority", 0), "enabled": True,
+                              "failed": False, "when": c["when"], "then": c["then"],
+                              "stop": c["stop"]})
     return {"version": rs.get("version"), "default": rs.get("default"), "rules": out_rules}
 
 
